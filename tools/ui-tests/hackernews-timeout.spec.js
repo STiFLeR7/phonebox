@@ -41,7 +41,7 @@ test('Hacker News bounds a body that ignores abort without caching its late answ
       if (String(input).endsWith('/v0/topstories.json')) return Promise.resolve(Response.json([1]));
       if (String(input).endsWith('/v0/item/1.json')) {
         fixture.signal = opts.signal;
-        return Promise.resolve({ json: () => new Promise(resolve => { fixture.started = true; fixture.release = resolve; }) });
+        return Promise.resolve({ ok: true, json: () => new Promise(resolve => { fixture.started = true; fixture.release = resolve; }) });
       }
       return original(input, opts);
     };
@@ -83,3 +83,33 @@ test('Hacker News does not cache a failed batch as a fresh empty list', async ({
   await expect(page.locator('#hn-failed-fixture .empty')).toHaveText('Offline');
   expect(await page.evaluate(async () => (await import('/panel/main.js')).store.get('nc:hn', null))).toBeNull();
 });
+
+for (const partial of [false, true]) {
+  test(`Hacker News HTTP failure ${partial ? 'keeps only successful stories' : 'does not cache a blank story'}`, async ({ page }) => {
+    await page.goto('/panel/');
+    await page.evaluate(async partial => {
+      const { W } = await import('/panel/registry.js');
+      const { store } = await import('/panel/main.js');
+      store.set('nc:hn', null);
+      store.set('nc:hn-ids', null);
+      const original = window.fetch;
+      window.fetch = (input, opts) => {
+        if (String(input).endsWith('/v0/topstories.json')) return Promise.resolve(Response.json(partial ? [1, 2] : [1]));
+        if (String(input).endsWith('/v0/item/1.json')) return Promise.resolve(Response.json({ error: 'Service unavailable' }, { status: 503 }));
+        if (String(input).endsWith('/v0/item/2.json')) return Promise.resolve(Response.json({ title: 'Healthy story', score: 5 }));
+        return original(input, opts);
+      };
+      const box = document.createElement('div');
+      box.id = 'hn-http-fixture';
+      document.body.append(box);
+      W.hackernews.create(box).update();
+    }, partial);
+    if (partial) {
+      await expect(page.locator('#hn-http-fixture .hn-t')).toHaveText('Healthy story');
+      expect(await page.evaluate(async () => (await import('/panel/main.js')).store.get('nc:hn').data.length)).toBe(1);
+    } else {
+      await expect(page.locator('#hn-http-fixture .empty')).toHaveText('Offline');
+      expect(await page.evaluate(async () => (await import('/panel/main.js')).store.get('nc:hn', null))).toBeNull();
+    }
+  });
+}

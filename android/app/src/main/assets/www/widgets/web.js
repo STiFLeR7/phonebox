@@ -22,7 +22,9 @@ W.hackernews = {
             const deadline = new Promise((_, reject) => {
               timer = setTimeout(() => { ctl.abort(); reject(new Error('timeout')); }, 10_000);
             });
-            items = await Promise.race([Promise.all(ids.map((id) => safeFetch(`https://hacker-news.firebaseio.com/v0/item/${id}.json`, { signal: ctl.signal }).then((r) => r.json()).catch(() => null))), deadline]);
+            const requests = ids.map((id) => safeFetch(`https://hacker-news.firebaseio.com/v0/item/${id}.json`, { signal: ctl.signal })
+              .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).catch(() => null));
+            items = await Promise.race([Promise.all(requests), deadline]);
           } finally { clearTimeout(timer); }
           if (ids.length && !items.some(Boolean)) throw new Error('No stories available');
           data = { at: Date.now(), data: items.filter(Boolean).map((i) => ({ t: i.title, u: i.url, s: i.score, c: i.descendants || 0 })) };
